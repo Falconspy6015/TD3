@@ -1,4 +1,4 @@
-# Eternal
+# PathBlazers
 
 Follow the guidelines below for branching and pull requests.
 

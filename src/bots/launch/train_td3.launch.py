@@ -5,10 +5,11 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description():
-    bots_path = "/home/dark/ros2_ws/src/bots"
+    bots_path = get_package_share_directory("bots")
     
     return LaunchDescription([
         DeclareLaunchArgument('gui', default_value='true', description='Launch Gazebo with GUI'),

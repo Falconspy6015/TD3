@@ -1,4 +1,3 @@
-#!/home/hillman/ROS2_NEW/pathblazers/.venv/bin/python3
 import os
 from glob import glob
 from setuptools import setup, find_packages
@@ -19,6 +18,7 @@ setup(
         (os.path.join('share', package_name, 'meshes'), glob('meshes/*')),
         (os.path.join('share', package_name, 'rviz'), glob('rviz/*')),
         (os.path.join('share', package_name, 'world'), glob('world/*')),
+        (os.path.join('share', package_name, 'urdf'), glob('urdf/*')),
     ],
     install_requires=[
         'setuptools',

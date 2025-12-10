@@ -3,7 +3,8 @@ import os
 import threading
 import time
 import sys # Import sys for clean exit
-
+import torch.nn as nn
+import torch.nn.functional as F
 import numpy as np
 import rclpy
 # --- TORCH IMPORTS REMOVED FROM TOP ---
@@ -12,7 +13,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from bots.td3_rl.gazebo_env import GazeboEnv
 from bots.td3_rl.replay_buffer import ReplayBuffer
-
+pkg_bots = get_package_share_directory("bots")
 # --- SUMMARYWRITER IMPORT ALSO REMOVED FROM TOP ---
 # from torch.utils.tensorboard import SummaryWriter
 
@@ -122,7 +123,7 @@ class TD3(object):
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         print(f"PyTorch using device: {self.device}")
         
-        td3_rl_path = "/home/dark/ros2_ws/src/bots/bots/td3_rl"
+        td3_rl_path = os.path.join(pkg_bots,'bots','td3_rl')
         
         # Initialize the Actor network
         self.actor = Actor(state_dim, action_dim).to(self.device)
@@ -308,7 +309,7 @@ class TD3Trainer(Node):
         self.print_parameters()
         self.get_logger().info("--- DEBUG: STEP 1 (Params Printed) ---")
 
-        td3_rl_path = "/home/dark/ros2_ws/src/bots/bots/td3_rl" 
+        td3_rl_path = "os.path.join(pkg_bots,'bots','td3_rl')" 
         
         self.results_path = os.path.join(td3_rl_path, "results")
         self.models_path = os.path.join(td3_rl_path, "pytorch_models")

@@ -1,3 +1,6 @@
+These are the files in src/bots/bots/td3_rl/ the rest of the files remain mostly static just copy these files in src/bots/bots/td3_rl
+
+
 # PathBlazers
 
 Follow the guidelines below for branching and pull requests.

@@ -121,15 +121,15 @@ class TD3Tester(Node):
         
         # --- CORRECTED MECANUM ACTION SCALING ---
         # Action is [Lin_X, Lin_Y, Ang_Z] from [-1, 1]
-        # a_in: [Lin_X (0 to 1), Lin_Y (-1 to 1), Ang_Z (-1 to 1)]
+        # a_in: [Lin_X (-0.5 to 1), Lin_Y (-1 to 1), Ang_Z (-1 to 1)]
         a_in = [
-            (action[0] + 1) / 2, # Lin X: Scale [-1, 1] to [0, 1] (Forward only)
+            action[0] * 0.75 + 0.25, # Lin X: Scale [-1, 1] to [-0.5, 1]
             action[1],           # Lin Y: Keep [-1, 1] (Strafe left/right)
             action[2]            # Ang Z: Keep [-1, 1] (Rotate CW/CCW)
         ]
         # --------------------------------------
 
-        next_state, reward, done, target = self.env.step(a_in)
+        next_state, reward, done, target, _ = self.env.step(a_in)
 
         if self.max_ep != -1:
             done = 1 if self.episode_timesteps + 1 == self.max_ep else int(done)

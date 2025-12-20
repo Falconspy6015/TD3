@@ -16,7 +16,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 GOAL_REACHED_DIST = 0.5
 COLLISION_DIST = 1.0
-TIME_DELTA = 0.1
+TIME_DELTA = 0.15
 
 
 def check_pos(x, y):
@@ -47,6 +47,9 @@ class GazeboEnv(Node):
 
         self.goal_x = 1
         self.goal_y = 0.0
+        
+        # Added action_repeat for multi-step action execution
+        self.action_repeat = 2
 
         self.max_distance = 3.5
 
@@ -100,59 +103,78 @@ class GazeboEnv(Node):
         vel_cmd.linear.y = action[1] # Strafing
         vel_cmd.angular.z = action[2] # Rotation
         
-        self.vel_pub.publish(vel_cmd)
-        self.publish_markers(action)
+        # Execute publish/unpause/sleep/pause sequence action_repeat times
+        for _ in range(self.action_repeat):
+            self.vel_pub.publish(vel_cmd)
+            self.publish_markers(action)
+            self.unpause.call_async(Empty.Request())
+            self.get_clock().sleep_for(rclpy.duration.Duration(seconds=TIME_DELTA))
+            self.pause.call_async(Empty.Request())
 
-        self.unpause.call_async(Empty.Request())
-        self.get_clock().sleep_for(rclpy.duration.Duration(seconds=TIME_DELTA))
-        self.pause.call_async(Empty.Request())
-
+        # Observe collision after executing the repeated step
         collision, min_laser = self.observe_collision(self.scan_data)
-        self.odom_x = self.last_odom.pose.pose.position.x
-        self.odom_y = self.last_odom.pose.pose.position.y
 
-        q = self.last_odom.pose.pose.orientation
-        r = R.from_quat([q.x, q.y, q.z, q.w])
-        euler = r.as_euler('xyz', degrees=False)
-        angle = round(euler[2], 4)
+        # Ensure we have received an odometry message; wait briefly if not.
+        if self.last_odom is None:
+            # give the subscription a few cycles to populate odom
+            for _ in range(5):
+                self.get_clock().sleep_for(rclpy.duration.Duration(seconds=TIME_DELTA))
+                if self.last_odom is not None:
+                    break
+
+        if self.last_odom is None:
+            # Still no odom: fall back to previous pose (or origin)
+            self.get_logger().warn("No odometry received yet; using default pose (0,0,0)")
+            self.odom_x = 0.0
+            self.odom_y = 0.0
+            angle = 0.0
+        else:
+            self.odom_x = self.last_odom.pose.pose.position.x
+            self.odom_y = self.last_odom.pose.pose.position.y
+
+            q = self.last_odom.pose.pose.orientation
+            r = R.from_quat([q.x, q.y, q.z, q.w])
+            euler = r.as_euler('xyz', degrees=False)
+            angle = round(euler[2], 4)
 
         distance = np.linalg.norm([self.odom_x - self.goal_x, self.odom_y - self.goal_y])
         skew_x = self.goal_x - self.odom_x
         skew_y = self.goal_y - self.odom_y
-        dot = skew_x * 1 + skew_y * 0
-        mag1 = math.sqrt(skew_x ** 2 + skew_y ** 2)
-        mag2 = 1
-        beta = math.acos(dot / (mag1 * mag2)) if mag1 * mag2 != 0 else 0.0
+        
+        goal_angle = math.atan2(skew_y, skew_x)
+        theta = goal_angle - angle
 
-        if skew_y < 0:
-            if skew_x < 0:
-                beta = -beta
-            else:
-                beta = -beta
-        theta = beta - angle
-
-        if theta > np.pi:
-            theta = np.pi - theta
-            theta = -np.pi - theta
-        if theta < -np.pi:
-            theta = -np.pi - theta
-            theta = np.pi - theta
+        # Normalize to [-pi, pi]
+        while theta > math.pi:
+            theta -= 2 * math.pi
+        while theta < -math.pi:
+            theta += 2 * math.pi
 
         target = distance < GOAL_REACHED_DIST
+        
+        # Track the actual action executed (for replay buffer correctness)
+        executed_action = list(action)
+
         if collision and not target:
             self.in_recovery = True
             self.recovery_action = self.plan_recovery_action()
             self.recovery_steps = self.recovery_duration
+        
+        # If recovering, the actual action is the recovery action
+        if self.in_recovery:
+             executed_action = self.recovery_action
+
         done = target
         prev_distance = self.last_distance if self.last_distance is not None else distance
         
         # ROBOT STATE: 5 elements (distance, theta, LinX, LinY, AngZ)
-        robot_state = [distance, theta, action[0], action[1], action[2]]
+        # Use executed_action for state feedback
+        robot_state = [distance, theta, executed_action[0], executed_action[1], executed_action[2]]
         state = np.append(self.scan_data, robot_state) # Total size: 20 + 5 = 25
 
-        reward = self.get_reward(target, collision, action, min_laser, distance, prev_distance, theta)
+        reward = self.get_reward(target, collision, executed_action, min_laser, distance, prev_distance, theta)
         self.last_distance = distance
-        return state, reward, done, target
+        return state, reward, done, target, executed_action
 
     def reset(self):
         self.reset_proxy.call_async(Empty.Request())
@@ -184,22 +206,15 @@ class GazeboEnv(Node):
         distance = np.linalg.norm([self.odom_x - self.goal_x, self.odom_y - self.goal_y])
         skew_x = self.goal_x - self.odom_x
         skew_y = self.goal_y - self.odom_y
-        dot = skew_x * 1 + skew_y * 0
-        mag1 = math.sqrt(skew_x ** 2 + skew_y ** 2)
-        mag2 = 1
-        beta = math.acos(dot / (mag1 * mag2)) if mag1 * mag2 != 0 else 0.0
-        if skew_y < 0:
-            if skew_x < 0:
-                beta = -beta
-            else:
-                beta = -beta
-        theta = beta - angle
-        if theta > np.pi:
-            theta = np.pi - theta
-            theta = -np.pi - theta
-        if theta < -np.pi:
-            theta = -np.pi - theta
-            theta = np.pi - theta
+        
+        goal_angle = math.atan2(skew_y, skew_x)
+        theta = goal_angle - angle
+        
+        # Normalize to [-pi, pi]
+        while theta > math.pi:
+            theta -= 2 * math.pi
+        while theta < -math.pi:
+            theta += 2 * math.pi
 
         # ROBOT STATE: 5 elements (Initial actions are zero)
         robot_state = [distance, theta, 0.0, 0.0, 0.0] 
@@ -314,39 +329,27 @@ class GazeboEnv(Node):
     def get_reward(self, target, collision, action, min_laser, distance, prev_distance, theta):
         # Encourage goal reaching, discourage collisions, and shape progress/heading.
         if target:
-            return 300.0
+            return 100.0
 
         if collision:
-            proximity_penalty = max(0.0, COLLISION_DIST - min_laser) * 200.0
-            return -300.0 - proximity_penalty
+            return -100.0
 
         # Progress toward goal (positive when distance decreases)
-        progress = (prev_distance - distance) * 80.0
+        # Scale up to make it significant
+        reward = (prev_distance - distance) * 200.0
 
-        # Penalize being far away to keep it moving inwards
-        distance_penalty = -distance * 1.5
+        # Heading penalty: encourage facing goal
+        reward -= abs(theta) * 2.0
 
-        # Heading penalty: smaller when facing goal
-        heading_penalty = -abs(theta) * 0.5
-
-        # Encourage smooth, moderate linear motion; discourage spin in place
-        linear_speed = np.linalg.norm([action[0], action[1]])
-        linear_reward = linear_speed * 0.5
-        angular_penalty = abs(action[2]) * 0.2
-
-        # Proximity penalty grows sharply near obstacles to avoid grazing walls
-        if min_laser < COLLISION_DIST:
-            proximity_risk = -(COLLISION_DIST - min_laser) * 50.0
-        else:
-            proximity_risk = 0.0
-
-        reward = (
-            progress
-            + distance_penalty
-            + heading_penalty
-            + linear_reward
-            - angular_penalty
-            + proximity_risk
-        )
+        # Penalty for lateral movement (encourage forward motion)
+        # action[0] is forward/back, action[1] is strafe
+        reward -= abs(action[1]) * 0.5
+        
+        # Penalty for spinning
+        reward -= abs(action[2]) * 0.2
+        
+        # Small bonus for forward speed
+        if action[0] > 0:
+            reward += action[0] * 0.5
 
         return reward

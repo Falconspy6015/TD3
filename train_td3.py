@@ -56,9 +56,9 @@ class Actor(nn.Module):
         # -------------------
         super(Actor, self).__init__()
 
-        self.layer_1 = nn.Linear(state_dim, 800)
-        self.layer_2 = nn.Linear(800, 600)
-        self.layer_3 = nn.Linear(600, action_dim)
+        self.layer_1 = nn.Linear(state_dim, 256)
+        self.layer_2 = nn.Linear(256, 128)
+        self.layer_3 = nn.Linear(128, action_dim)
         self.tanh = nn.Tanh()
 
     def forward(self, s):
@@ -78,37 +78,41 @@ class Critic(nn.Module):
         # -------------------
         super(Critic, self).__init__()
 
-        self.layer_1 = nn.Linear(state_dim, 800)
-        self.layer_2_s = nn.Linear(800, 600)
-        self.layer_2_a = nn.Linear(action_dim, 600)
-        self.layer_3 = nn.Linear(600, 1)
+        # Q1 architecture
+        self.l1 = nn.Linear(state_dim + action_dim, 256)
+        self.l2 = nn.Linear(256, 128)
+        self.l3 = nn.Linear(128, 1)
 
-        self.layer_4 = nn.Linear(state_dim, 800)
-        self.layer_5_s = nn.Linear(800, 600)
-        self.layer_5_a = nn.Linear(action_dim, 600)
-        self.layer_6 = nn.Linear(600, 1)
+        # Q2 architecture
+        self.l4 = nn.Linear(state_dim + action_dim, 256)
+        self.l5 = nn.Linear(256, 128)
+        self.l6 = nn.Linear(128, 1)
 
     def forward(self, s, a):
         # --- LAZY IMPORT ---
         import torch
         import torch.nn.functional as F
         # -------------------
-        s1 = F.relu(self.layer_1(s))
-        self.layer_2_s(s1)
-        self.layer_2_a(a)
-        s11 = torch.mm(s1, self.layer_2_s.weight.data.t())
-        s12 = torch.mm(a, self.layer_2_a.weight.data.t())
-        s1 = F.relu(s11 + s12 + self.layer_2_a.bias.data)
-        q1 = self.layer_3(s1)
+        sa = torch.cat([s, a], 1)
 
-        s2 = F.relu(self.layer_4(s))
-        self.layer_5_s(s2)
-        self.layer_5_a(a)
-        s21 = torch.mm(s2, self.layer_5_s.weight.data.t())
-        s22 = torch.mm(a, self.layer_5_a.weight.data.t())
-        s2 = F.relu(s21 + s22 + self.layer_5_a.bias.data)
-        q2 = self.layer_6(s2)
+        q1 = F.relu(self.l1(sa))
+        q1 = F.relu(self.l2(q1))
+        q1 = self.l3(q1)
+
+        q2 = F.relu(self.l4(sa))
+        q2 = F.relu(self.l5(q2))
+        q2 = self.l6(q2)
         return q1, q2
+
+    def Q1(self, s, a):
+        import torch
+        import torch.nn.functional as F
+        sa = torch.cat([s, a], 1)
+
+        q1 = F.relu(self.l1(sa))
+        q1 = F.relu(self.l2(q1))
+        q1 = self.l3(q1)
+        return q1
 
 
 # TD3 network
@@ -116,14 +120,19 @@ class TD3(object):
     def __init__(self, state_dim, action_dim, max_action):
         # --- LAZY IMPORT ---
         import torch
-        from torch.utils.tensorboard import SummaryWriter
+        # Use a no-op writer to avoid importing TensorBoard/TensorFlow
+        class _NoopWriter:
+            def add_scalar(self, *args, **kwargs):
+                return
+
         # -------------------
         
         # --- DEVICE NOW DEFINED HERE ---
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         print(f"PyTorch using device: {self.device}")
         
-        td3_rl_path = os.path.join(pkg_bots,'bots','td3_rl')
+        # Use the directory of the current script
+        td3_rl_path = os.path.dirname(os.path.abspath(__file__))
         
         # Initialize the Actor network
         self.actor = Actor(state_dim, action_dim).to(self.device)
@@ -139,8 +148,8 @@ class TD3(object):
 
         self.max_action = max_action
         
-        # --- SUMMARY WRITER (NOW USING LAZY IMPORT) ---
-        self.writer = SummaryWriter(log_dir=os.path.join(td3_rl_path, "runs"))
+        # --- SUMMARY WRITER: use no-op writer to avoid TF/tensorboard imports ---
+        self.writer = _NoopWriter()
         
         self.iter_count = 0
 
@@ -265,12 +274,12 @@ class TD3Trainer(Node):
         self.declare_parameter('expl_noise', 1.0)
         self.declare_parameter('expl_decay_steps', 500000)
         self.declare_parameter('expl_min', 0.1)
-        self.declare_parameter('batch_size', 128)
+        self.declare_parameter('batch_size', 256)
         self.declare_parameter('discount', 0.99)
         self.declare_parameter('tau', 0.005)
         self.declare_parameter('policy_noise', 0.2)
         self.declare_parameter('noise_clip', 0.5)
-        self.declare_parameter('policy_freq', 2)
+        self.declare_parameter('policy_freq', 4)
         self.declare_parameter('buffer_size', 1000000)
         self.declare_parameter('file_name', 'TD3_Mecanum')
         self.declare_parameter('save_model', True)
@@ -309,7 +318,8 @@ class TD3Trainer(Node):
         self.print_parameters()
         self.get_logger().info("--- DEBUG: STEP 1 (Params Printed) ---")
 
-        td3_rl_path = "os.path.join(pkg_bots,'bots','td3_rl')" 
+        # Use the directory of the current script to ensure models are saved in the workspace
+        td3_rl_path = os.path.dirname(os.path.abspath(__file__))
         
         self.results_path = os.path.join(td3_rl_path, "results")
         self.models_path = os.path.join(td3_rl_path, "pytorch_models")
@@ -362,15 +372,27 @@ class TD3Trainer(Node):
         
     def train_loop(self):
         evaluations = []
+        success_rates = []
+        collision_rates = []
         timestep, timesteps_since_eval, episode_num = 0, 0, 0
         done = True
         epoch = 1
         last_time = time.time()
         
+        # Early stopping criteria
+        best_eval_reward = -float('inf')
+        patience_counter = 0
+        patience_limit = 5  # Stop if no improvement for 5 evaluations
+        
         count_rand_actions = 0
         episode_timesteps = 0
         random_action = np.zeros(self.action_dim) 
         last_time = time.time()
+        
+        self.get_logger().info("\n" + "="*80)
+        self.get_logger().info("TRAINING STARTED - Convergence Monitoring Enabled")
+        self.get_logger().info(f"Early stopping: patience={patience_limit} evaluations")
+        self.get_logger().info("="*80 + "\n")
 
         try:
             while timestep < self.max_timesteps:
@@ -395,11 +417,48 @@ class TD3Trainer(Node):
                         self.get_logger().info(f"Validating at timestep {timestep}")
                         timesteps_since_eval %= self.eval_freq
                         
-                        avg_reward_eval, avg_col_eval = self.evaluate(network=self.network, epoch=epoch, eval_episodes=self.eval_ep)
+                        avg_reward_eval, avg_col_eval, success_rate = self.evaluate(network=self.network, epoch=epoch, eval_episodes=self.eval_ep)
                         self.network.writer.add_scalar("Evaluation/Avg_Reward", avg_reward_eval, timestep)
                         self.network.writer.add_scalar("Evaluation/Collision_Rate", avg_col_eval, timestep)
                         
                         evaluations.append(avg_reward_eval)
+                        success_rates.append(success_rate)
+                        collision_rates.append(avg_col_eval)
+                        
+                        # Convergence monitoring
+                        if avg_reward_eval > best_eval_reward:
+                            best_eval_reward = avg_reward_eval
+                            patience_counter = 0
+                            self.get_logger().info(f"✓ NEW BEST REWARD: {best_eval_reward:.2f}")
+                        else:
+                            patience_counter += 1
+                            self.get_logger().info(f"⚠ No improvement ({patience_counter}/{patience_limit})")
+                        
+                        # Print convergence summary
+                        if len(evaluations) >= 3:
+                            recent_avg = np.mean(evaluations[-3:])
+                            reward_trend = evaluations[-1] - evaluations[-3] if len(evaluations) >= 3 else 0
+                            self.get_logger().info("\n" + "="*80)
+                            self.get_logger().info(f"EPOCH {epoch} SUMMARY (timestep {timestep})")
+                            self.get_logger().info(f"  Current Reward: {avg_reward_eval:.2f}")
+                            self.get_logger().info(f"  Best Reward:    {best_eval_reward:.2f}")
+                            self.get_logger().info(f"  Recent Avg (3): {recent_avg:.2f}")
+                            self.get_logger().info(f"  Trend:          {reward_trend:+.2f}")
+                            self.get_logger().info(f"  Success Rate:   {success_rate:.1%}")
+                            self.get_logger().info(f"  Collision Rate: {avg_col_eval:.1%}")
+                            self.get_logger().info(f"  Patience:       {patience_counter}/{patience_limit}")
+                            self.get_logger().info("="*80 + "\n")
+                        
+                        # Early stopping check
+                        if patience_counter >= patience_limit:
+                            self.get_logger().info("\n" + "!"*80)
+                            self.get_logger().info("EARLY STOPPING TRIGGERED - No improvement detected")
+                            self.get_logger().info(f"Best reward: {best_eval_reward:.2f} at epoch {epoch - patience_limit}")
+                            self.get_logger().info("!"*80 + "\n")
+                            if self.save_model:
+                                self.network.save(f"{self.file_name}_converged", directory=self.models_path)
+                                np.save(os.path.join(self.results_path, f"{self.file_name}_converged.npy"), evaluations)
+                            break
                         
                         if self.save_model:
                             self.network.save(self.file_name, directory=self.models_path)
@@ -433,18 +492,24 @@ class TD3Trainer(Node):
                         action = random_action
                         action[0] = -1 
                 
+                # Scale to [-0.5, 1] for forward/backward
                 a_in = [
-                    (action[0] + 1) / 2,
+                    action[0] * 0.75 + 0.25,
                     action[1],
                     action[2]
                 ]
                 
-                next_state, reward, done, _ = self.env.step(a_in)
+                next_state, reward, done, target, executed_action = self.env.step(a_in)
+                
+                # Inverse scale executed_action to actor space [-1, 1] for replay buffer
+                action_to_store = list(executed_action)
+                action_to_store[0] = (action_to_store[0] - 0.25) / 0.75
+
                 done_bool = 0 if episode_timesteps + 1 == self.max_ep else int(done)
                 done = 1 if episode_timesteps + 1 == self.max_ep else int(done)
                 episode_reward += reward
                 
-                self.replay_buffer.add(state, action, reward, done_bool, next_state)
+                self.replay_buffer.add(state, action_to_store, reward, done_bool, next_state)
 
                 state = next_state
                 episode_timesteps += 1
@@ -457,6 +522,12 @@ class TD3Trainer(Node):
             if self.save_model:
                 self.network.save(f"{self.file_name}_interrupted", directory=self.models_path)
                 self.get_logger().info(f"Model and evaluation results saved at timestep {timestep}.")
+            
+            # Save replay buffer for GPU training
+            self._save_replay_buffer()
+        
+        # Save replay buffer after training completes
+        self._save_replay_buffer()
         
         if timestep < self.max_timesteps and self.save_model:
             pass 
@@ -470,32 +541,73 @@ class TD3Trainer(Node):
     def evaluate(self, network, epoch, eval_episodes=10):
         avg_reward = 0.0
         col = 0
+        success = 0
         for _ in range(eval_episodes):
             count = 0
             state = self.env.reset()
             done = False
+            episode_reward = 0
             while not done and count < self.max_ep:
                 action = network.get_action(np.array(state))
                 
                 a_in = [
-                    (action[0] + 1) / 2, 
+                    action[0] * 0.75 + 0.25, 
                     action[1],
                     action[2]
                 ]
 
-                state, reward, done, _ = self.env.step(a_in)
-                avg_reward += reward
+                state, reward, done, target, _ = self.env.step(a_in)
+                episode_reward += reward
                 count += 1
                 if reward < -90:
                     col += 1
+                if target:  # Goal reached
+                    success += 1
+            avg_reward += episode_reward
         avg_reward /= eval_episodes
         avg_col = col / eval_episodes
+        success_rate = success / eval_episodes
         self.get_logger().info("..............................................")
         self.get_logger().info(
-            f"Average Reward over {eval_episodes} Evaluation Episodes, Epoch {epoch}: {avg_reward:.2f}, Collision Rate: {avg_col:.2f}"
+            f"Average Reward over {eval_episodes} Evaluation Episodes, Epoch {epoch}: {avg_reward:.2f}, Collision Rate: {avg_col:.2f}, Success Rate: {success_rate:.1%}"
         )
         self.get_logger().info("..............................................")
-        return avg_reward, avg_col
+        return avg_reward, avg_col, success_rate
+
+    def _save_replay_buffer(self):
+        """Save replay buffer for offline GPU training"""
+        size = self.replay_buffer.size
+        
+        if size < 1000:
+            self.get_logger().warn(f"Replay buffer too small ({size} transitions), not saving")
+            return
+        
+        # Extract data
+        states = self.replay_buffer.storage['states'][:size]
+        actions = self.replay_buffer.storage['actions'][:size]
+        rewards = self.replay_buffer.storage['rewards'][:size]
+        dones = self.replay_buffer.storage['dones'][:size]
+        next_states = self.replay_buffer.storage['next_states'][:size]
+        
+        # Save to compressed file
+        output_file = os.path.join(self.results_path, "replay_buffer.npz")
+        np.savez_compressed(
+            output_file,
+            states=states,
+            actions=actions,
+            rewards=rewards,
+            dones=dones,
+            next_states=next_states
+        )
+        
+        file_size = os.path.getsize(output_file) / 1e6
+        self.get_logger().info(f"\\n{'='*60}")
+        self.get_logger().info(f"Replay buffer saved for GPU training!")
+        self.get_logger().info(f"  Location: {output_file}")
+        self.get_logger().info(f"  Size: {size} transitions")
+        self.get_logger().info(f"  File size: {file_size:.2f} MB")
+        self.get_logger().info(f"  Upload to Colab: gpu_training_colab.ipynb")
+        self.get_logger().info(f"{'='*60}\\n")
 
 
 def main(args=None):

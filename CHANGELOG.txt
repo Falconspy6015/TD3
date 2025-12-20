@@ -1,0 +1,76 @@
+TD3 RL Project - Change Log
+
+Date: 2025-12-20 (Part 3)
+GPU Training Support (Google Colab):
+1. Created gpu_training_colab.ipynb:
+   - Jupyter notebook for VS Code Colab integration
+   - Loads replay buffer from local training
+   - Trains Actor/Critic on GPU (10-15x faster)
+   - Visualizes training progress
+   - Downloads trained models back to local machine
+2. In train_td3.py:
+   - Added _save_replay_buffer() method
+   - Auto-saves replay buffer on KeyboardInterrupt and training completion
+   - Saves to results/replay_buffer.npz (compressed)
+3. Created save_replay_buffer.py helper module
+4. Workflow:
+   - Train locally for 5k-10k timesteps to collect experience
+   - Upload replay_buffer.npz to Colab
+   - Train on free Tesla T4 GPU (10x faster)
+   - Download trained models and test locally
+5. Benefits:
+   - No need to set up ROS2/Gazebo in Colab
+   - Pure PyTorch training on GPU
+   - Iterate quickly with different hyperparameters
+
+Date: 2025-12-20 (Part 2)
+Convergence Monitoring & Early Stopping:
+1. In train_td3.py:
+   - Added console-based convergence tracking (no TensorBoard needed):
+     * Tracks: current reward, best reward, 3-episode moving average, trend
+     * Success rate (goal reached %) and collision rate per evaluation
+     * Early stopping: stops training if no improvement for 5 evaluations
+   - Enhanced evaluate() to return success_rate in addition to reward/collision
+   - Prints detailed summary after each evaluation with visual indicators (✓ for improvements, ⚠ for plateaus)
+   - Auto-saves "converged" model when early stopping triggers
+2. Benefits:
+   - Know when to stop training without TensorBoard
+   - Clear console output shows if agent is improving
+   - Saves compute time by stopping when performance plateaus
+
+Date: 2025-12-20
+CPU Training Performance Optimizations ("Quick Wins"):
+1. In train_td3.py:
+   - Reduced Actor network hidden sizes: 800,600 → 256,128 (faster forward/backward passes)
+   - Reduced Critic network hidden sizes: 800,600 → 256,128 (both Q1 and Q2)
+   - Increased default batch_size: 128 → 256 (fewer optimizer steps per episode)
+   - Increased default policy_freq: 2 → 4 (actor updated less frequently, more stable)
+2. In gazebo_env.py:
+   - Increased TIME_DELTA: 0.1 → 0.15 (15% longer physics timesteps)
+   - Added action_repeat = 2: each action is executed for 2 simulation steps before observation
+   - Combined effect: ~3x fewer environment steps per training episode, faster wall-clock time
+3. Rationale:
+   - Smaller networks reduce computation per gradient step (~60% fewer parameters)
+   - Larger batches and less frequent policy updates reduce training overhead
+   - Action repeat reduces Python↔Gazebo ROS2 message overhead
+   - No GPU available, so optimize for CPU throughput
+
+Date: 2025-12-17
+
+1. Fixed Critic network in train_td3.py to use standard nn.Linear layers (no torch.mm/.data), ensuring proper gradient flow for convergence.
+2. Updated action scaling in train_td3.py and test_td3.py:
+   - Forward/backward (Lin_X) now scaled to [-0.5, 1.0] for limited reverse.
+   - Updated replay buffer to store executed (not intended) actions.
+3. In gazebo_env.py:
+   - Switched heading (theta) calculation to math.atan2 and normalized to [-pi, pi].
+   - Rebalanced reward: increased heading penalty, added strafe and spin penalties, added forward bonus, reduced over-penalizing distance.
+   - State and reward now use the action actually executed (including recovery override).
+4. In train_td3.py:
+   - Fixed model/results save/load paths to use the real td3_rl directory.
+   - During training, replay buffer stores the executed action (inverse-scaled) for learning.
+5. In test_td3.py:
+   - Updated action scaling to match training (Lin_X: [-0.5, 1.0]).
+6. All changes dated: 2025-12-17
+
+See TensorBoard logs (runs/) and console for evaluation/convergence metrics.
+

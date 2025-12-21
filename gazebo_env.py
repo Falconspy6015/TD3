@@ -50,10 +50,16 @@ class GazeboEnv(Node):
         
         # Added action_repeat for multi-step action execution
         self.action_repeat = 2
+        
+        # Curriculum learning difficulty (0.0 to 1.0)
+        self.difficulty = 0.0
+
+    def set_difficulty(self, level):
+        self.difficulty = max(0.0, min(1.0, level))
+        self.get_logger().info(f"Difficulty set to {self.difficulty:.2f}")
 
         self.max_distance = 3.5
 
-        self.upper, self.lower = 5.0, -5.0
         self.scan_data = np.ones(self.environment_dim) * self.max_distance
         self.last_odom = None
         self.last_distance = None
@@ -189,7 +195,7 @@ class GazeboEnv(Node):
             y = np.random.uniform(-4.5, 4.5)
             position_ok = check_pos(x, y)
 
-        self.change_object_position("burger", x, y, angle)
+        self.change_object_position("my_robot", x, y, angle)
 
         self.odom_x = x
         self.odom_y = y
@@ -246,15 +252,30 @@ class GazeboEnv(Node):
 
 
     def change_goal(self):
-        if self.upper < 10:
-            self.upper += 0.004
-        if self.lower > -10:
-            self.lower -= 0.004
+        # Curriculum based goal generation
+        # Difficulty 0.0: Close range (1.0m - 2.0m)
+        # Difficulty 0.5: Medium range (2.0m - 4.0m)
+        # Difficulty 1.0: Full range (Anywhere on map)
+        
+        if self.difficulty < 0.3:
+            max_dist = 2.0
+            min_dist = 1.0
+        elif self.difficulty < 0.7:
+            max_dist = 4.0
+            min_dist = 2.0
+        else:
+            max_dist = 10.0 # Effectively full map
+            min_dist = 1.0
 
         goal_ok = False
         while not goal_ok:
-            self.goal_x = self.odom_x + random.uniform(self.upper, self.lower)
-            self.goal_y = self.odom_y + random.uniform(self.upper, self.lower)
+            # Generate random angle and distance
+            angle = random.uniform(0, 2 * math.pi)
+            dist = random.uniform(min_dist, max_dist)
+            
+            self.goal_x = self.odom_x + dist * math.cos(angle)
+            self.goal_y = self.odom_y + dist * math.sin(angle)
+            
             goal_ok = check_pos(self.goal_x, self.goal_y)
 
     def random_box(self):

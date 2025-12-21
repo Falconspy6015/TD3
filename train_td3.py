@@ -384,6 +384,13 @@ class TD3Trainer(Node):
         patience_counter = 0
         patience_limit = 5  # Stop if no improvement for 5 evaluations
         
+        # Curriculum Learning
+        current_difficulty = 0.0
+        self.env.set_difficulty(current_difficulty)
+        success_threshold = 0.80 # 80% success rate to increase difficulty
+        consecutive_successes = 0
+        required_consecutive = 2 # Need 2 consecutive good evals to level up
+        
         count_rand_actions = 0
         episode_timesteps = 0
         random_action = np.zeros(self.action_dim) 
@@ -433,6 +440,26 @@ class TD3Trainer(Node):
                         else:
                             patience_counter += 1
                             self.get_logger().info(f"⚠ No improvement ({patience_counter}/{patience_limit})")
+                            
+                        # Curriculum Update
+                        if success_rate >= success_threshold:
+                            consecutive_successes += 1
+                            self.get_logger().info(f"★ High Success Rate! ({consecutive_successes}/{required_consecutive})")
+                            
+                            if consecutive_successes >= required_consecutive:
+                                if current_difficulty < 1.0:
+                                    current_difficulty += 0.34 # 3 steps to reach ~1.0 (0.0 -> 0.34 -> 0.68 -> 1.02)
+                                    current_difficulty = min(1.0, current_difficulty)
+                                    self.env.set_difficulty(current_difficulty)
+                                    self.get_logger().info(f"\n{'^'*40}")
+                                    self.get_logger().info(f"LEVEL UP! Increasing difficulty to {current_difficulty:.2f}")
+                                    self.get_logger().info(f"{'^'*40}\n")
+                                    consecutive_successes = 0 # Reset counter
+                                    patience_counter = 0 # Reset early stopping on level up
+                                else:
+                                    self.get_logger().info("Max difficulty reached.")
+                        else:
+                            consecutive_successes = 0
                         
                         # Print convergence summary
                         if len(evaluations) >= 3:
@@ -446,6 +473,7 @@ class TD3Trainer(Node):
                             self.get_logger().info(f"  Trend:          {reward_trend:+.2f}")
                             self.get_logger().info(f"  Success Rate:   {success_rate:.1%}")
                             self.get_logger().info(f"  Collision Rate: {avg_col_eval:.1%}")
+                            self.get_logger().info(f"  Difficulty:     {current_difficulty:.2f}")
                             self.get_logger().info(f"  Patience:       {patience_counter}/{patience_limit}")
                             self.get_logger().info("="*80 + "\n")
                         

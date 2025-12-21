@@ -1,5 +1,41 @@
 TD3 RL Project - Change Log
 
+Date: 2025-12-21 (Part 2)
+Bug Fixes & Heuristic Data Collection:
+1. In gazebo_env.py:
+   - Fixed robot name mismatch: changed "burger" to "my_robot" in reset()
+   - Fixes issue where robot would spawn stuck in wall after reset
+2. In train_td3.py:
+   - Added set_difficulty() call before training loop to initialize ROS clients
+   - Fixes AttributeError: 'GazeboEnv' object has no attribute 'reset_proxy'
+3. In test_td3.py:
+   - Added set_difficulty() call before testing to initialize ROS clients
+4. Created collect_heuristic_data.py:
+   - New script for generating human-like driving dataset for imitation learning
+   - HeuristicController with no diagonal sliding (human-like movement):
+     * Forward/backward only, then pure rotation to face goal
+     * Obstacle avoidance prioritized (lidar-based)
+   - NumpyReplayBuffer class saves to .npz format (compatible with gpu_training_colab.ipynb)
+   - Configurable: num_episodes, max_steps, difficulty, save_interval
+   - Entry point: ros2 run bots collect_heuristic_data
+5. In setup.py:
+   - Added entry point: "collect_heuristic_data = bots.td3_rl.collect_heuristic_data:main"
+
+Date: 2025-12-21
+Curriculum Learning Implementation:
+1. In gazebo_env.py:
+   - Added `difficulty` parameter (0.0 to 1.0).
+   - Replaced random goal generation with difficulty-based ranges:
+     * Level 0 (<0.3): Close range (1-2m)
+     * Level 1 (<0.7): Medium range (2-4m)
+     * Level 2 (>=0.7): Full map
+   - Added `set_difficulty()` method.
+2. In train_td3.py:
+   - Added curriculum logic in training loop.
+   - Increases difficulty if success_rate >= 80% for 2 consecutive evaluations.
+   - Resets early stopping patience on level up.
+   - Logs difficulty level in summary.
+
 Date: 2025-12-20 (Part 3)
 GPU Training Support (Google Colab):
 1. Created gpu_training_colab.ipynb:

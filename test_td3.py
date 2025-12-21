@@ -70,6 +70,7 @@ class TD3Tester(Node):
         
         # Create and spin GazeboEnv in a separate thread
         env = GazeboEnv(environment_dim=self.environment_dim)
+        env.set_difficulty(0.0)
         executor = MultiThreadedExecutor()
         executor.add_node(env)
 
